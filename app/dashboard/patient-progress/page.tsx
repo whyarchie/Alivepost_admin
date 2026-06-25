@@ -16,7 +16,8 @@ export default function PatientProgressPage() {
         <h1 className="text-2xl font-bold tracking-tight">Progress Data</h1>
         <p className="text-muted-foreground">
           Find a patient by mobile number, pick a condition and a progress entry,
-          and write structured data into its <code>jsonField</code>.
+          and write structured data into its <code>jsonField</code>. You can also
+          delete a single condition or the entire patient from here.
         </p>
       </div>
 

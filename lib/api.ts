@@ -169,3 +169,27 @@ export async function adminUpdateProgressJson(
     }
   );
 }
+
+// Backend route: DELETE /admin/patient — requires an admin token.
+// Permanently deletes the patient and all their conditions, progress and history.
+export async function adminDeletePatient(patientId: number) {
+  return apiFetch<{ success: boolean; data: { id: number; name: string } }>(
+    `/admin/patient`,
+    {
+      method: "DELETE",
+      body: JSON.stringify({ patientId }),
+    }
+  );
+}
+
+// Backend route: DELETE /admin/condition — requires an admin token.
+// Deletes a single patient condition (its progress and medicines cascade).
+export async function adminDeleteCondition(patientConditionId: number) {
+  return apiFetch<{ success: boolean; data: { id: number } }>(
+    `/admin/condition`,
+    {
+      method: "DELETE",
+      body: JSON.stringify({ patientConditionId }),
+    }
+  );
+}

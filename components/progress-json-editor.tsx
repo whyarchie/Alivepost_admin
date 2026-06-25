@@ -11,6 +11,8 @@ import {
 import {
   adminGetPatientByMobile,
   adminUpdateProgressJson,
+  adminDeletePatient,
+  adminDeleteCondition,
   FOLLOW_UP_STATUSES,
   type FollowUpStatus,
   type AdminPatientProfile,
@@ -140,6 +142,10 @@ export function ProgressJsonEditor() {
   const [followUpStatus, setFollowUpStatus] = useState<FollowUpStatus>("SCHEDULED")
   const [formError, setFormError] = useState<string | null>(null)
 
+  // Inline delete confirmations (no dialog primitive in this project).
+  const [confirmDeletePatient, setConfirmDeletePatient] = useState(false)
+  const [confirmDeleteConditionId, setConfirmDeleteConditionId] = useState<number | null>(null)
+
   const condition: AdminPatientCondition | undefined =
     patient?.conditions.find((c) => c.id === conditionId)
   const progress: AdminProgressEntry | undefined =
@@ -150,6 +156,8 @@ export function ProgressJsonEditor() {
     setFields([])
     setFollowUpStatus("SCHEDULED")
     setFormError(null)
+    setConfirmDeletePatient(false)
+    setConfirmDeleteConditionId(null)
   }
 
   function loadForm(p: AdminProgressEntry) {
@@ -202,6 +210,49 @@ export function ProgressJsonEditor() {
     },
     onError: (e: Error) => {
       toast.error("Save failed", { description: e.message })
+    },
+  })
+
+  const deletePatientMutation = useMutation({
+    mutationFn: (patientId: number) => adminDeletePatient(patientId),
+    onSuccess: () => {
+      toast.success("Patient deleted", {
+        description: `${patient?.name ?? "Patient"} and all their data were removed.`,
+      })
+      // Nothing left to show — reset the whole view.
+      setPatient(null)
+      setConditionId(null)
+      setProgressId(null)
+      setConfirmDeletePatient(false)
+      resetForm()
+    },
+    onError: (e: Error) => {
+      toast.error("Delete failed", { description: e.message })
+    },
+  })
+
+  const deleteConditionMutation = useMutation({
+    mutationFn: (conditionId: number) => adminDeleteCondition(conditionId),
+    onSuccess: (res) => {
+      const removedId = res.data.id
+      setPatient((prev) =>
+        prev
+          ? { ...prev, conditions: prev.conditions.filter((c) => c.id !== removedId) }
+          : prev
+      )
+      // If the deleted condition was the one being edited, clear the editor.
+      if (conditionId === removedId) {
+        setConditionId(null)
+        setProgressId(null)
+        resetForm()
+      }
+      setConfirmDeleteConditionId(null)
+      toast.success("Condition deleted", {
+        description: `Condition #${removedId} and its progress were removed.`,
+      })
+    },
+    onError: (e: Error) => {
+      toast.error("Delete failed", { description: e.message })
     },
   })
 
@@ -281,14 +332,61 @@ export function ProgressJsonEditor() {
       {patient && (
         <>
           {/* Patient header */}
-          <div className="flex items-center gap-3 rounded-lg border bg-card p-4">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10">
-              <User className="h-5 w-5 text-primary" />
+          <div className="rounded-lg border bg-card p-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10">
+                <User className="h-5 w-5 text-primary" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="font-semibold">{patient.name}</div>
+                <div className="text-sm text-muted-foreground">{patient.mobileNumber}</div>
+              </div>
+              {!confirmDeletePatient && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => { setConfirmDeleteConditionId(null); setConfirmDeletePatient(true) }}
+                  className="text-destructive hover:text-destructive"
+                >
+                  <Trash2 className="h-4 w-4" /> Delete patient
+                </Button>
+              )}
             </div>
-            <div>
-              <div className="font-semibold">{patient.name}</div>
-              <div className="text-sm text-muted-foreground">{patient.mobileNumber}</div>
-            </div>
+
+            {confirmDeletePatient && (
+              <div className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3">
+                <p className="flex items-start gap-2 text-sm">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+                  <span>
+                    Permanently delete <strong>{patient.name}</strong> and{" "}
+                    <strong>all</strong> their conditions, progress and history?
+                    This cannot be undone.
+                  </span>
+                </p>
+                <div className="mt-3 flex justify-end gap-2">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setConfirmDeletePatient(false)}
+                    disabled={deletePatientMutation.isPending}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => deletePatientMutation.mutate(patient.id)}
+                    disabled={deletePatientMutation.isPending}
+                  >
+                    {deletePatientMutation.isPending ? (
+                      <><Loader2 className="h-4 w-4 animate-spin" /> Deleting</>
+                    ) : (
+                      <><Trash2 className="h-4 w-4" /> Delete permanently</>
+                    )}
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* ── 2. Select a condition ─────────────────────── */}
@@ -302,26 +400,73 @@ export function ProgressJsonEditor() {
               <div className="grid gap-2">
                 {patient.conditions.map((c) => {
                   const active = c.id === conditionId
+                  const confirming = confirmDeleteConditionId === c.id
                   return (
-                    <button
+                    <div
                       key={c.id}
-                      type="button"
-                      onClick={() => { setConditionId(c.id); setProgressId(null); resetForm() }}
                       className={cn(
-                        "flex items-center justify-between rounded-lg border p-3 text-left transition-colors",
+                        "rounded-lg border transition-colors",
                         active ? "border-primary bg-primary/5" : "hover:bg-muted/50"
                       )}
                     >
-                      <div>
-                        <div className="font-medium">{c.disease?.name || `Disease #${c.id}`}</div>
-                        <div className="text-xs text-muted-foreground">
-                          Since {fmtDate(c.startDate)} · {c.patientProgress.length} progress entr{c.patientProgress.length === 1 ? "y" : "ies"}
-                        </div>
+                      <div className="flex items-center justify-between gap-2 p-3">
+                        <button
+                          type="button"
+                          onClick={() => { setConditionId(c.id); setProgressId(null); resetForm() }}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <div className="font-medium">{c.disease?.name || `Disease #${c.id}`}</div>
+                          <div className="text-xs text-muted-foreground">
+                            Since {fmtDate(c.startDate)} · {c.patientProgress.length} progress entr{c.patientProgress.length === 1 ? "y" : "ies"}
+                          </div>
+                        </button>
+                        <span className={cn("rounded-full border px-2 py-0.5 text-xs font-semibold", STATUS_CLASS[c.status] || "bg-muted text-muted-foreground")}>
+                          {c.status}
+                        </span>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          onClick={() => { setConfirmDeletePatient(false); setConfirmDeleteConditionId(confirming ? null : c.id) }}
+                          aria-label="Delete condition"
+                        >
+                          <Trash2 className="h-4 w-4 text-muted-foreground" />
+                        </Button>
                       </div>
-                      <span className={cn("rounded-full border px-2 py-0.5 text-xs font-semibold", STATUS_CLASS[c.status] || "bg-muted text-muted-foreground")}>
-                        {c.status}
-                      </span>
-                    </button>
+
+                      {confirming && (
+                        <div className="border-t border-destructive/30 bg-destructive/5 p-3">
+                          <p className="flex items-start gap-2 text-sm">
+                            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+                            <span>
+                              Delete this condition and its {c.patientProgress.length} progress
+                              entr{c.patientProgress.length === 1 ? "y" : "ies"}? This cannot be undone.
+                            </span>
+                          </p>
+                          <div className="mt-3 flex justify-end gap-2">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setConfirmDeleteConditionId(null)}
+                              disabled={deleteConditionMutation.isPending}
+                            >
+                              Cancel
+                            </Button>
+                            <Button
+                              variant="destructive"
+                              size="sm"
+                              onClick={() => deleteConditionMutation.mutate(c.id)}
+                              disabled={deleteConditionMutation.isPending}
+                            >
+                              {deleteConditionMutation.isPending ? (
+                                <><Loader2 className="h-4 w-4 animate-spin" /> Deleting</>
+                              ) : (
+                                <><Trash2 className="h-4 w-4" /> Delete condition</>
+                              )}
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   )
                 })}
               </div>
