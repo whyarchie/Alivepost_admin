@@ -139,16 +139,33 @@ export async function adminGetPatientByMobile(mobile: string) {
   );
 }
 
+// Follow-up status values mirror the FollowUpStatus enum in the backend.
+export const FOLLOW_UP_STATUSES = [
+  "SUCCESSFUL",
+  "SCHEDULED",
+  "NOT_ANSWERING",
+  "FAILED",
+  "SUSPEND",
+] as const;
+
+export type FollowUpStatus = (typeof FOLLOW_UP_STATUSES)[number];
+
 // Backend route: PATCH /admin/progress/jsonfield — requires an admin token.
+// followUpStatus is optional; when provided it's updated alongside jsonField.
 export async function adminUpdateProgressJson(
   progressId: number,
-  jsonField: unknown
+  jsonField: unknown,
+  followUpStatus?: FollowUpStatus
 ) {
   return apiFetch<{ success: boolean; data: AdminProgressEntry }>(
     `/admin/progress/jsonfield`,
     {
       method: "PATCH",
-      body: JSON.stringify({ progressId, jsonField }),
+      body: JSON.stringify({
+        progressId,
+        jsonField,
+        ...(followUpStatus ? { followUpStatus } : {}),
+      }),
     }
   );
 }

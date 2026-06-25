@@ -5,12 +5,14 @@ import { useMutation } from "@tanstack/react-query"
 import { toast } from "sonner"
 import {
   Search, Loader2, User, Phone, Activity, Save, ClipboardList,
-  ChevronRight, CalendarDays, CheckCircle2, AlertCircle,
+  ChevronRight, CalendarDays, CheckCircle2, AlertCircle, Plus, Trash2,
 } from "lucide-react"
 
 import {
   adminGetPatientByMobile,
   adminUpdateProgressJson,
+  FOLLOW_UP_STATUSES,
+  type FollowUpStatus,
   type AdminPatientProfile,
   type AdminPatientCondition,
   type AdminProgressEntry,
@@ -22,28 +24,86 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
 
-const DEFAULT_JSON = "{\n  \n}"
+// ── Dynamic form model ────────────────────────────────────────────
+// jsonField is edited as a "callSummary" text area plus an arbitrary list
+// of key/value rows (e.g. sugarLevel → 120). Values are smart-parsed so
+// numbers / booleans / JSON are stored as their native type, not strings.
 
-function formatJson(value: unknown): string {
-  if (value === null || value === undefined) return DEFAULT_JSON
-  try {
-    return JSON.stringify(value, null, 2)
-  } catch {
-    return DEFAULT_JSON
-  }
+interface KvField {
+  id: number
+  key: string
+  value: string
 }
 
-function validateJson(text: string): { ok: true; value: unknown } | { ok: false; error: string } {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch (e: any) {
-    return { ok: false, error: `Invalid JSON: ${e?.message || "parse error"}` }
+let fieldIdCounter = 0
+function newFieldId() {
+  return ++fieldIdCounter
+}
+
+function valueToText(v: unknown): string {
+  return typeof v === "string" ? v : JSON.stringify(v)
+}
+
+// Split an existing jsonField object into the callSummary + key/value rows.
+function jsonToForm(value: unknown): { callSummary: string; fields: KvField[] } {
+  const fields: KvField[] = []
+  let callSummary = ""
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k === "callSummary") {
+        callSummary = valueToText(v)
+        continue
+      }
+      fields.push({ id: newFieldId(), key: k, value: valueToText(v) })
+    }
   }
-  if (parsed === null || typeof parsed !== "object") {
-    return { ok: false, error: "jsonField must be a JSON object or array" }
+  return { callSummary, fields }
+}
+
+// Turn a raw input string into a native JSON value where it makes sense.
+function smartValue(raw: string): unknown {
+  const t = raw.trim()
+  if (t === "") return ""
+  if (/^-?\d+(\.\d+)?$/.test(t)) return Number(t)
+  if (t === "true") return true
+  if (t === "false") return false
+  if (t === "null") return null
+  if ((t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]"))) {
+    try {
+      return JSON.parse(t)
+    } catch {
+      /* fall through to plain string */
+    }
   }
-  return { ok: true, value: parsed }
+  return raw
+}
+
+function formToJson(
+  callSummary: string,
+  fields: KvField[]
+): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
+  const obj: Record<string, unknown> = {}
+  const seen = new Set<string>()
+
+  if (callSummary.trim() !== "") {
+    obj.callSummary = callSummary
+    seen.add("callSummary")
+  }
+
+  for (const f of fields) {
+    const key = f.key.trim()
+    // Skip fully blank rows so they don't block saving.
+    if (key === "" && f.value.trim() === "") continue
+    if (key === "") return { ok: false, error: "Field name cannot be empty" }
+    if (key === "callSummary") {
+      return { ok: false, error: '"callSummary" is reserved — use the Call summary box above' }
+    }
+    if (seen.has(key)) return { ok: false, error: `Duplicate field name: ${key}` }
+    seen.add(key)
+    obj[key] = smartValue(f.value)
+  }
+
+  return { ok: true, value: obj }
 }
 
 function fmtDate(d: string) {
@@ -60,18 +120,45 @@ const STATUS_CLASS: Record<string, string> = {
   RECOVERED: "bg-blue-500/15 text-blue-700 border-blue-500/30",
 }
 
+const FOLLOWUP_LABEL: Record<string, string> = {
+  SUCCESSFUL: "Successful",
+  SCHEDULED: "Scheduled",
+  NOT_ANSWERING: "Not answering",
+  FAILED: "Failed",
+  SUSPEND: "Suspend",
+}
+
 export function ProgressJsonEditor() {
   const [mobile, setMobile] = useState("")
   const [patient, setPatient] = useState<AdminPatientProfile | null>(null)
   const [conditionId, setConditionId] = useState<number | null>(null)
   const [progressId, setProgressId] = useState<number | null>(null)
-  const [jsonText, setJsonText] = useState(DEFAULT_JSON)
-  const [jsonError, setJsonError] = useState<string | null>(null)
+
+  // Dynamic form state.
+  const [callSummary, setCallSummary] = useState("")
+  const [fields, setFields] = useState<KvField[]>([])
+  const [followUpStatus, setFollowUpStatus] = useState<FollowUpStatus>("SCHEDULED")
+  const [formError, setFormError] = useState<string | null>(null)
 
   const condition: AdminPatientCondition | undefined =
     patient?.conditions.find((c) => c.id === conditionId)
   const progress: AdminProgressEntry | undefined =
     condition?.patientProgress.find((p) => p.id === progressId)
+
+  function resetForm() {
+    setCallSummary("")
+    setFields([])
+    setFollowUpStatus("SCHEDULED")
+    setFormError(null)
+  }
+
+  function loadForm(p: AdminProgressEntry) {
+    const { callSummary: cs, fields: kv } = jsonToForm(p.jsonField)
+    setCallSummary(cs)
+    setFields(kv)
+    setFollowUpStatus((p.followUpStatus as FollowUpStatus) ?? "SCHEDULED")
+    setFormError(null)
+  }
 
   const findMutation = useMutation({
     mutationFn: (m: string) => adminGetPatientByMobile(m),
@@ -79,8 +166,7 @@ export function ProgressJsonEditor() {
       setPatient(res.data)
       setConditionId(null)
       setProgressId(null)
-      setJsonText(DEFAULT_JSON)
-      setJsonError(null)
+      resetForm()
       const count = res.data?.conditions?.length ?? 0
       toast.success(`Found ${res.data.name}`, {
         description: count ? `${count} condition(s)` : "No conditions on record",
@@ -93,8 +179,8 @@ export function ProgressJsonEditor() {
   })
 
   const saveMutation = useMutation({
-    mutationFn: (vars: { progressId: number; jsonField: unknown }) =>
-      adminUpdateProgressJson(vars.progressId, vars.jsonField),
+    mutationFn: (vars: { progressId: number; jsonField: unknown; followUpStatus: FollowUpStatus }) =>
+      adminUpdateProgressJson(vars.progressId, vars.jsonField, vars.followUpStatus),
     onSuccess: (res) => {
       // Reflect the saved value back into local state.
       setPatient((prev) => {
@@ -104,12 +190,14 @@ export function ProgressJsonEditor() {
           conditions: prev.conditions.map((c) => ({
             ...c,
             patientProgress: c.patientProgress.map((p) =>
-              p.id === res.data.id ? { ...p, jsonField: res.data.jsonField } : p
+              p.id === res.data.id
+                ? { ...p, jsonField: res.data.jsonField, followUpStatus: res.data.followUpStatus }
+                : p
             ),
           })),
         }
       })
-      setJsonText(formatJson(res.data.jsonField))
+      loadForm(res.data)
       toast.success("Saved", { description: `Progress #${res.data.id} updated.` })
     },
     onError: (e: Error) => {
@@ -128,25 +216,33 @@ export function ProgressJsonEditor() {
 
   function selectProgress(p: AdminProgressEntry) {
     setProgressId(p.id)
-    setJsonText(formatJson(p.jsonField))
-    setJsonError(null)
+    loadForm(p)
   }
 
-  function onJsonChange(text: string) {
-    setJsonText(text)
-    const result = validateJson(text)
-    setJsonError(result.ok ? null : result.error)
+  function addField() {
+    setFields((prev) => [...prev, { id: newFieldId(), key: "", value: "" }])
+  }
+
+  function updateField(id: number, patch: Partial<Pick<KvField, "key" | "value">>) {
+    setFields((prev) => prev.map((f) => (f.id === id ? { ...f, ...patch } : f)))
+    setFormError(null)
+  }
+
+  function removeField(id: number) {
+    setFields((prev) => prev.filter((f) => f.id !== id))
+    setFormError(null)
   }
 
   function handleSave() {
     if (!progress) return
-    const result = validateJson(jsonText)
+    const result = formToJson(callSummary, fields)
     if (!result.ok) {
-      setJsonError(result.error)
+      setFormError(result.error)
       toast.error(result.error)
       return
     }
-    saveMutation.mutate({ progressId: progress.id, jsonField: result.value })
+    setFormError(null)
+    saveMutation.mutate({ progressId: progress.id, jsonField: result.value, followUpStatus })
   }
 
   return (
@@ -210,7 +306,7 @@ export function ProgressJsonEditor() {
                     <button
                       key={c.id}
                       type="button"
-                      onClick={() => { setConditionId(c.id); setProgressId(null); setJsonText(DEFAULT_JSON); setJsonError(null) }}
+                      onClick={() => { setConditionId(c.id); setProgressId(null); resetForm() }}
                       className={cn(
                         "flex items-center justify-between rounded-lg border p-3 text-left transition-colors",
                         active ? "border-primary bg-primary/5" : "hover:bg-muted/50"
@@ -280,35 +376,121 @@ export function ProgressJsonEditor() {
             </div>
           )}
 
-          {/* ── 4. Edit jsonField ─────────────────────────── */}
+          {/* ── 4. Edit progress entry ────────────────────── */}
           {progress && (
             <Card>
-              <CardContent className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <Label htmlFor="jsonField">
-                    jsonField for progress #{progress.id}
-                  </Label>
-                  <span className="text-xs text-muted-foreground">JSON object or array</span>
+              <CardContent className="space-y-5">
+                <div className="text-sm font-semibold">
+                  Editing progress #{progress.id}
                 </div>
-                <Textarea
-                  id="jsonField"
-                  value={jsonText}
-                  onChange={(e) => onJsonChange(e.target.value)}
-                  spellCheck={false}
-                  className="min-h-64 font-mono text-xs"
-                  disabled={saveMutation.isPending}
-                />
-                {jsonError && (
+
+                {/* Follow-up status */}
+                <div className="space-y-2">
+                  <Label>Follow-up status</Label>
+                  <div className="flex flex-wrap gap-2">
+                    {FOLLOW_UP_STATUSES.map((s) => {
+                      const active = s === followUpStatus
+                      return (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => setFollowUpStatus(s)}
+                          disabled={saveMutation.isPending}
+                          className={cn(
+                            "rounded-full border px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50",
+                            active
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "hover:bg-muted/50"
+                          )}
+                        >
+                          {FOLLOWUP_LABEL[s] || s}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                {/* Call summary (default field) */}
+                <div className="space-y-2">
+                  <Label htmlFor="callSummary">Call summary</Label>
+                  <Textarea
+                    id="callSummary"
+                    value={callSummary}
+                    onChange={(e) => { setCallSummary(e.target.value); setFormError(null) }}
+                    placeholder="What happened on the follow-up call…"
+                    className="min-h-24 text-sm"
+                    disabled={saveMutation.isPending}
+                  />
+                </div>
+
+                {/* Dynamic key/value fields */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label>Additional fields</Label>
+                    <span className="text-xs text-muted-foreground">e.g. sugarLevel → 120</span>
+                  </div>
+
+                  {fields.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      No extra fields yet. Add a field to record a value like
+                      <code className="mx-1">sugarLevel</code>.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {fields.map((f) => (
+                        <div key={f.id} className="flex items-center gap-2">
+                          <Input
+                            placeholder="Field name"
+                            value={f.key}
+                            onChange={(e) => updateField(f.id, { key: e.target.value })}
+                            disabled={saveMutation.isPending}
+                            className="flex-1"
+                          />
+                          <Input
+                            placeholder="Value"
+                            value={f.value}
+                            onChange={(e) => updateField(f.id, { value: e.target.value })}
+                            disabled={saveMutation.isPending}
+                            className="flex-1"
+                          />
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => removeField(f.id)}
+                            disabled={saveMutation.isPending}
+                            aria-label="Remove field"
+                          >
+                            <Trash2 className="h-4 w-4 text-muted-foreground" />
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={addField}
+                    disabled={saveMutation.isPending}
+                  >
+                    <Plus className="h-4 w-4" /> Add field
+                  </Button>
+                </div>
+
+                {formError && (
                   <p className="flex items-center gap-1.5 text-sm text-destructive">
-                    <AlertCircle className="h-4 w-4" /> {jsonError}
+                    <AlertCircle className="h-4 w-4" /> {formError}
                   </p>
                 )}
+
                 <div className="flex justify-end">
-                  <Button onClick={handleSave} disabled={saveMutation.isPending || !!jsonError}>
+                  <Button onClick={handleSave} disabled={saveMutation.isPending}>
                     {saveMutation.isPending ? (
                       <><Loader2 className="h-4 w-4 animate-spin" /> Saving</>
                     ) : (
-                      <><Save className="h-4 w-4" /> Save jsonField</>
+                      <><Save className="h-4 w-4" /> Save changes</>
                     )}
                   </Button>
                 </div>
