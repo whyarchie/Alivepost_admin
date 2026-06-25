@@ -7,7 +7,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { UserPlus, Hospital } from "lucide-react"
+import { UserPlus, Hospital, ClipboardList } from "lucide-react"
 
 export default function DashboardPage() {
   return (
@@ -50,6 +50,24 @@ export default function DashboardPage() {
           <CardContent>
             <Button asChild variant="outline">
               <Link href="/dashboard/create-admin">Create admin</Link>
+            </Button>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
+              <ClipboardList className="h-5 w-5 text-primary" />
+            </div>
+            <CardTitle className="mt-2">Progress Data</CardTitle>
+            <CardDescription>
+              Find a patient by mobile and write structured data into a progress
+              entry&apos;s jsonField.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button asChild variant="outline">
+              <Link href="/dashboard/patient-progress">Edit progress data</Link>
             </Button>
           </CardContent>
         </Card>

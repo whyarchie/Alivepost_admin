@@ -100,3 +100,55 @@ export async function enrollHospital(data: EnrollHospitalData) {
     body: JSON.stringify(data),
   });
 }
+
+// ─── Patient progress data (admin) ─────────────────────────────
+export interface AdminProgressEntry {
+  id: number;
+  patientConditionId?: number;
+  description: string | null;
+  followUpStatus: string;
+  scheduledDate: string;
+  percentageRecovery: number | null;
+  jsonField: unknown;
+  createdAt: string;
+}
+
+export interface AdminPatientCondition {
+  id: number;
+  status: string;
+  startDate: string;
+  endDate: string | null;
+  disease?: { id: number; name: string; type?: string } | null;
+  patientProgress: AdminProgressEntry[];
+}
+
+export interface AdminPatientProfile {
+  id: number;
+  name: string;
+  mobileNumber: string;
+  dateOfBirth?: string;
+  gender?: string;
+  bloodGroup?: string;
+  conditions: AdminPatientCondition[];
+}
+
+// Backend route: GET /admin/patient?mobile= — requires an admin token.
+export async function adminGetPatientByMobile(mobile: string) {
+  return apiFetch<{ success: boolean; data: AdminPatientProfile }>(
+    `/admin/patient?mobile=${encodeURIComponent(mobile)}`
+  );
+}
+
+// Backend route: PATCH /admin/progress/jsonfield — requires an admin token.
+export async function adminUpdateProgressJson(
+  progressId: number,
+  jsonField: unknown
+) {
+  return apiFetch<{ success: boolean; data: AdminProgressEntry }>(
+    `/admin/progress/jsonfield`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ progressId, jsonField }),
+    }
+  );
+}
