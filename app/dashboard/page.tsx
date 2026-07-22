@@ -7,7 +7,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { UserPlus, Hospital, ClipboardList } from "lucide-react"
+import { UserPlus, Hospital, ClipboardList, Pencil } from "lucide-react"
 
 export default function DashboardPage() {
   return (
@@ -33,6 +33,24 @@ export default function DashboardPage() {
           <CardContent>
             <Button asChild>
               <Link href="/dashboard/enroll-hospital">Enroll hospital</Link>
+            </Button>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
+              <Pencil className="h-5 w-5 text-primary" />
+            </div>
+            <CardTitle className="mt-2">Manage Hospitals</CardTitle>
+            <CardDescription>
+              Update hospital info, credentials and the per-day patient cost
+              charged on enrollment.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button asChild variant="outline">
+              <Link href="/dashboard/hospitals">Manage hospitals</Link>
             </Button>
           </CardContent>
         </Card>

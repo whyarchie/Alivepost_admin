@@ -73,17 +73,30 @@ export async function createAdmin(data: CreateAdminData) {
 export interface EnrollHospitalData {
   name: string;
   helplineNumber: string;
+  // Optional billing/contact number — used to prefill the hospital's Razorpay
+  // checkout later on.
+  contactNumber?: string;
+  email: string;
   address: string;
   userId: string;
   password: string;
+  // Rupees charged to the hospital's wallet per enrolled patient per day.
+  // Optional — the backend defaults it to ₹100/day.
+  perDayPatientCost?: number;
 }
 
 export interface Hospital {
   id: number;
   name: string;
   helplineNumber: string;
+  contactNumber?: string | null;
+  email?: string | null;
   address: string;
   userId: string;
+  // Rupees per enrolled patient per day.
+  perDayPatientCost: number;
+  // Wallet balance in paise (present on admin list/update responses).
+  balance?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -97,6 +110,34 @@ export interface EnrollHospitalResponse {
 export async function enrollHospital(data: EnrollHospitalData) {
   return apiFetch<EnrollHospitalResponse>("/hospital/create", {
     method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+// Backend route: GET /hospital/all — requires an admin token. Full hospital
+// list including wallet balance and per-day patient cost.
+export async function listHospitals() {
+  return apiFetch<{ success: boolean; data: Hospital[] }>("/hospital/all");
+}
+
+// Partial update — only the provided fields are changed. Password (when set)
+// replaces the hospital's current one.
+export interface UpdateHospitalData {
+  hospitalId: number;
+  name?: string;
+  helplineNumber?: string;
+  contactNumber?: string;
+  email?: string;
+  address?: string;
+  userId?: string;
+  password?: string;
+  perDayPatientCost?: number;
+}
+
+// Backend route: PATCH /hospital/update — requires an admin token.
+export async function updateHospital(data: UpdateHospitalData) {
+  return apiFetch<{ success: boolean; data: Hospital }>("/hospital/update", {
+    method: "PATCH",
     body: JSON.stringify(data),
   });
 }
@@ -190,6 +231,26 @@ export async function adminDeleteCondition(patientConditionId: number) {
     {
       method: "DELETE",
       body: JSON.stringify({ patientConditionId }),
+    }
+  );
+}
+
+// Condition status values mirror the PatientConditionStatus enum in the backend.
+export const CONDITION_STATUSES = ["STABLE", "CRITICAL", "RECOVERED"] as const;
+
+export type ConditionStatus = (typeof CONDITION_STATUSES)[number];
+
+// Backend route: PATCH /admin/condition/status — requires an admin token.
+// Updates the clinical status of a single patient condition.
+export async function adminUpdateConditionStatus(
+  patientConditionId: number,
+  status: ConditionStatus
+) {
+  return apiFetch<{ success: boolean; data: { id: number; status: ConditionStatus } }>(
+    `/admin/condition/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ patientConditionId, status }),
     }
   );
 }

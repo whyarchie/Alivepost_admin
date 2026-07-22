@@ -13,8 +13,11 @@ import {
   adminUpdateProgressJson,
   adminDeletePatient,
   adminDeleteCondition,
+  adminUpdateConditionStatus,
   FOLLOW_UP_STATUSES,
+  CONDITION_STATUSES,
   type FollowUpStatus,
+  type ConditionStatus,
   type AdminPatientProfile,
   type AdminPatientCondition,
   type AdminProgressEntry,
@@ -256,6 +259,30 @@ export function ProgressJsonEditor() {
     },
   })
 
+  const updateStatusMutation = useMutation({
+    mutationFn: (vars: { patientConditionId: number; status: ConditionStatus }) =>
+      adminUpdateConditionStatus(vars.patientConditionId, vars.status),
+    onSuccess: (res) => {
+      // Reflect the new status into local state so the badge/pills update.
+      setPatient((prev) =>
+        prev
+          ? {
+              ...prev,
+              conditions: prev.conditions.map((c) =>
+                c.id === res.data.id ? { ...c, status: res.data.status } : c
+              ),
+            }
+          : prev
+      )
+      toast.success("Status updated", {
+        description: `Condition #${res.data.id} is now ${res.data.status}.`,
+      })
+    },
+    onError: (e: Error) => {
+      toast.error("Status update failed", { description: e.message })
+    },
+  })
+
   function handleFind(e: React.FormEvent) {
     e.preventDefault()
     if (!mobile.trim()) {
@@ -401,6 +428,9 @@ export function ProgressJsonEditor() {
                 {patient.conditions.map((c) => {
                   const active = c.id === conditionId
                   const confirming = confirmDeleteConditionId === c.id
+                  const statusUpdating =
+                    updateStatusMutation.isPending &&
+                    updateStatusMutation.variables?.patientConditionId === c.id
                   return (
                     <div
                       key={c.id}
@@ -432,6 +462,38 @@ export function ProgressJsonEditor() {
                           <Trash2 className="h-4 w-4 text-muted-foreground" />
                         </Button>
                       </div>
+
+                      {/* Update condition status — shown once the condition is selected. */}
+                      {active && (
+                        <div className="flex flex-wrap items-center gap-2 border-t px-3 py-2.5">
+                          <span className="text-xs font-medium text-muted-foreground">Status:</span>
+                          {CONDITION_STATUSES.map((s) => {
+                            const current = c.status === s
+                            return (
+                              <button
+                                key={s}
+                                type="button"
+                                onClick={() =>
+                                  !current &&
+                                  updateStatusMutation.mutate({ patientConditionId: c.id, status: s })
+                                }
+                                disabled={current || statusUpdating}
+                                className={cn(
+                                  "rounded-full border px-3 py-1 text-xs font-semibold transition-colors disabled:opacity-60",
+                                  current
+                                    ? STATUS_CLASS[s] || "bg-muted text-muted-foreground"
+                                    : "hover:bg-muted/50"
+                                )}
+                              >
+                                {s}
+                              </button>
+                            )
+                          })}
+                          {statusUpdating && (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                          )}
+                        </div>
+                      )}
 
                       {confirming && (
                         <div className="border-t border-destructive/30 bg-destructive/5 p-3">
